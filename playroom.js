@@ -20,7 +20,11 @@ const finish = { x: 632, y: 340, w: 50, h: 100 };
 const keys = new Set();
 const pointers = new Map();
 const game = {};
-let sprites = [];
+const sprites = ['cat', 'person'].map(name => {
+  const image = new Image();
+  image.src = 'sprites/' + name + '-sprites.png';
+  return image;
+});
 let previous = 0;
 
 function reset(mode) {
@@ -164,7 +168,8 @@ function update(dt) {
 function box(x, y, w, h, color, radius = 0) {
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, radius);
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, radius);
+  else ctx.rect(x, y, w, h);
   ctx.fill();
 }
 
@@ -209,9 +214,12 @@ function pickup(item, time, index) {
   label(item.icon, item.x, item.y + bob + 1, 28, '#4a2c62');
 }
 
-function character(image, actor, moving, lift, time) {
+function character(image, actor, moving, lift, time, fallback) {
   box(actor.x - 15, actor.y - 5, 30, 10, '#44265645', 5);
-  if (!image) return;
+  if (!image.complete || !image.naturalWidth) {
+    label(fallback, actor.x, actor.y - 19 - lift, 32, '#4a2c62');
+    return;
+  }
   const frame = Math.floor(time / (moving ? 60 : 135)) % 12;
   ctx.drawImage(image, frame * 192, moving ? 192 : 0, 192, 192, actor.x - 36, actor.y - 61 - lift, 72, 72);
 }
@@ -224,19 +232,10 @@ function tick(time) {
     if (!game.collected.has(toy)) pickup(toy, time, index);
   });
   if (!game.hasFeather) pickup(feather, time, 3);
-  character(sprites[0], game.cat, game.mode === 'play' && game.grace <= 0, 0, time);
-  character(sprites[1], game.player, game.mode === 'play' && game.moving, game.airborne ? 27 : 0, time);
+  character(sprites[0], game.cat, game.mode === 'play' && game.grace <= 0, 0, time, '🐱');
+  character(sprites[1], game.player, game.mode === 'play' && game.moving, game.airborne ? 27 : 0, time, '👧');
   requestAnimationFrame(tick);
 }
 
-Promise.all(['cat', 'person'].map(name => {
-  const image = new Image();
-  image.src = 'sprites/' + name + '-sprites.png';
-  return image.decode().then(() => image);
-})).then(images => {
-  sprites = images;
-  start.disabled = false;
-  requestAnimationFrame(tick);
-}).catch(() => {
-  message.textContent = 'The character sprites could not load. Reload the page to try again.';
-});
+start.disabled = false;
+requestAnimationFrame(tick);
