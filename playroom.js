@@ -10,11 +10,12 @@ const fullscreen = document.querySelector('#fullscreen');
 const screen = document.querySelector('main');
 
 const pile = { x: 252, y: 153, w: 216, h: 174 };
+const pit = { left: 571, right: 623 };
 const margin = 16;
 const corners = [[230, 131], [490, 131], [490, 349], [230, 349]];
 const toys = [
   { x: 135, y: 100, icon: '🧸' },
-  { x: 578, y: 104, icon: '🚂' },
+  { x: 535, y: 104, icon: '🚂' },
   { x: 535, y: 386, icon: '🚗' },
 ];
 const feather = { x: 155, y: 244, icon: '🪶' };
@@ -124,7 +125,8 @@ function chase(dt) {
     game.grace -= dt;
     return;
   }
-  const points = [cat, ...corners.map(([x, y]) => ({ x, y })), player];
+  const destination = { x: Math.min(player.x, pit.left - 14), y: player.y };
+  const points = [cat, ...corners.map(([x, y]) => ({ x, y })), destination];
   const costs = points.map(() => Infinity);
   const next = [];
   costs[5] = 0;
@@ -148,9 +150,9 @@ function chase(dt) {
   move(cat, (target.x - cat.x) * travel / range, (target.y - cat.y) * travel / range, false);
 }
 
-function complete(won) {
-  game.mode = won ? 'won' : 'caught';
-  message.textContent = won ? 'You won! All three toys made it across.' : 'The cat caught up! Give the playroom another try.';
+function complete(outcome, text) {
+  game.mode = outcome;
+  message.textContent = text;
   start.textContent = 'Play again';
   overlay.hidden = false;
   start.focus();
@@ -166,24 +168,30 @@ function update(dt) {
   game.moving = Boolean(dx || dy);
   const step = (game.airborne ? 225 : 195) * dt / (Math.hypot(dx, dy) || 1);
   move(player, dx * step, dy * step, game.airborne);
+  if (!game.airborne && player.x >= pit.left && player.x < pit.right) {
+    complete('fell', 'Violet fell into the pit! Grab the feather and hold Fly all the way across.');
+    return;
+  }
 
   for (const toy of toys) {
     if (game.collected.has(toy) || distance(player, toy) >= 30) continue;
     game.collected.add(toy);
     count.textContent = 'Toys ' + game.collected.size + ' / 3';
-    if (game.collected.size === toys.length) hint.textContent = 'All toys found. Cross the checkered finish!';
+    if (game.collected.size === toys.length) hint.textContent = 'All toys found! Use the feather to fly over the pit.';
   }
   if (!game.hasFeather && distance(player, feather) < 30) {
     game.hasFeather = true;
     fly.disabled = false;
     fly.textContent = 'Hold to fly';
-    if (game.collected.size < toys.length) hint.textContent = 'Feather found! Hold Fly or Space to cross the blocks.';
+    if (game.collected.size < toys.length) hint.textContent = 'Feather found! Hold Fly or Space to cross the blocks and the pit.';
   }
 
   chase(dt);
-  if (!game.airborne && distance(player, cat) < 25) complete(false);
+  if (!game.airborne && distance(player, cat) < 25) complete('caught', 'The cat caught up! Give the playroom another try.');
   else if (game.collected.size === toys.length && player.x >= finish.x
-    && player.x <= finish.x + finish.w && player.y >= finish.y && player.y <= finish.y + finish.h) complete(true);
+    && player.x <= finish.x + finish.w && player.y >= finish.y && player.y <= finish.y + finish.h) {
+    complete('won', 'You won! All three toys made it across.');
+  }
 }
 
 function box(x, y, w, h, color, radius = 0) {
@@ -206,6 +214,14 @@ function room() {
   box(0, 0, 720, 480, '#9471ad', 22);
   box(13, 13, 694, 454, '#f6dfc4', 15);
   for (let y = 26; y < 460; y += 29) box(17, y, 686, 1, '#e9c7b2');
+  box(pit.left, 13, pit.right - pit.left, 454, '#251836');
+  box(pit.left, 13, 10, 454, '#684766');
+  box(pit.right - 8, 13, 8, 454, '#4b3057');
+  for (let y = 26; y < 456; y += 34) {
+    box(pit.left, y, 6, 12, '#f7c477', 2);
+    box(pit.right - 6, y, 6, 12, '#f7c477', 2);
+  }
+  label('PIT', (pit.left + pit.right) / 2, 320, 14, '#ffe5ba');
   box(193, 109, 334, 262, '#ae91d5', 32);
   box(201, 117, 318, 246, '#cbb0e8', 27);
   box(247, 150, 226, 186, '#7950a0', 14);
@@ -254,7 +270,9 @@ function tick(time) {
   });
   if (!game.hasFeather) pickup(feather, time, 3);
   character(sprites[0], game.cat, game.mode === 'play' && game.grace <= 0, 0, time, '🐱');
-  character(sprites[1], game.player, game.mode === 'play' && game.moving, game.airborne ? 27 : 0, time, '👧');
+  if (game.mode !== 'fell') {
+    character(sprites[1], game.player, game.mode === 'play' && game.moving, game.airborne ? 27 : 0, time, '👧');
+  }
   requestAnimationFrame(tick);
 }
 
