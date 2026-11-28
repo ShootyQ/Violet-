@@ -1,159 +1,231 @@
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 const start = document.querySelector('#start');
-const action = document.querySelector('#action');
+const overlay = document.querySelector('#overlay');
+const message = document.querySelector('#message');
+const count = document.querySelector('#count');
+const fly = document.querySelector('#fly');
 const hint = document.querySelector('#hint');
-const power = document.querySelector('#power');
-const floor = 335;
-const feather = 995;
-const exit = 2260;
+
+const pile = { x: 252, y: 153, w: 216, h: 174 };
+const margin = 16;
+const corners = [[230, 131], [490, 131], [490, 349], [230, 349]];
 const toys = [
-  { x: 410, w: 42, h: 42, art: '🧸' },
-  { x: 666, w: 58, h: 38, art: '🚂' },
-  { x: 1170, w: 105, h: 87, art: '🧱' },
-  { x: 1450, w: 62, h: 45, art: '🚗' },
-  { x: 1740, w: 120, h: 82, art: '🧱' },
-  { x: 2010, w: 50, h: 40, art: '🏀' },
+  { x: 135, y: 100, icon: '🧸' },
+  { x: 578, y: 104, icon: '🚂' },
+  { x: 535, y: 386, icon: '🚗' },
 ];
-
-const game = { mode: 'ready', x: 165, lift: 0, velocity: 0, hasFeather: false, gap: 103, hit: 0 };
-const held = new Set();
+const feather = { x: 155, y: 244, icon: '🪶' };
+const finish = { x: 632, y: 340, w: 50, h: 100 };
+const keys = new Set();
+const pointers = new Map();
+const game = {};
 let sprites = [];
-let lastTime = 0;
+let previous = 0;
 
-function begin() {
-  Object.assign(game, { mode: 'play', x: 165, lift: 0, velocity: 0, hasFeather: false, gap: 103, hit: 0 });
-  held.clear();
-  start.textContent = 'Restart';
-  power.textContent = 'Find the feather';
-  hint.textContent = 'Jump over the toys. The feather is up ahead!';
+function reset(mode) {
+  Object.assign(game, {
+    mode, player: { x: 106, y: 382 }, cat: { x: 53, y: 429 },
+    collected: new Set(), hasFeather: false, airborne: false, moving: false, grace: 1.4,
+  });
+  keys.clear();
+  pointers.clear();
+  count.textContent = 'Toys 0 / 3';
+  fly.textContent = 'Find the feather';
+  fly.disabled = true;
+  hint.textContent = 'Move with the arrows or WASD. Hold Space or Fly once you find the feather.';
 }
 
-function press(key) {
-  if (held.has(key)) return;
-  held.add(key);
-  if (game.mode === 'play' && game.lift === 0) game.velocity = 345;
-}
+reset('ready');
+start.addEventListener('click', () => {
+  reset('play');
+  overlay.hidden = true;
+  start.blur();
+});
 
-start.addEventListener('click', begin);
+const shortcuts = { KeyW: 'ArrowUp', KeyA: 'ArrowLeft', KeyS: 'ArrowDown', KeyD: 'ArrowRight' };
+function control(code) {
+  return shortcuts[code] || code;
+}
 addEventListener('keydown', event => {
-  if (!['Space', 'ArrowUp'].includes(event.code) || event.target.closest?.('button')) return;
+  if (game.mode !== 'play' || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(control(event.code))) return;
   event.preventDefault();
-  if (!event.repeat) press(event.code);
+  keys.add(event.code);
 });
-addEventListener('keyup', event => held.delete(event.code));
-addEventListener('blur', () => held.clear());
-action.addEventListener('pointerdown', event => {
-  action.setPointerCapture(event.pointerId);
-  press(event.pointerId);
+addEventListener('keyup', event => keys.delete(event.code));
+addEventListener('blur', () => {
+  keys.clear();
+  pointers.clear();
 });
-for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  action.addEventListener(event, input => held.delete(input.pointerId));
-}
-action.addEventListener('keydown', event => {
-  if (event.code === 'Space' || event.code === 'Enter') {
+for (const button of document.querySelectorAll('[data-key]')) {
+  button.addEventListener('pointerdown', event => {
     event.preventDefault();
-    press(event.code);
+    button.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, button.dataset.key);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    button.addEventListener(type, event => pointers.delete(event.pointerId));
   }
-});
+}
 
-function finish(won) {
+function blocked(x, y) {
+  return x > pile.x - margin && x < pile.x + pile.w + margin
+    && y > pile.y - margin && y < pile.y + pile.h + margin;
+}
+
+function move(actor, dx, dy, throughPile) {
+  const x = Math.max(29, Math.min(691, actor.x + dx));
+  const y = Math.max(36, Math.min(451, actor.y + dy));
+  if (throughPile || !blocked(x, actor.y)) actor.x = x;
+  if (throughPile || !blocked(actor.x, y)) actor.y = y;
+}
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function clearPath(a, b) {
+  const steps = Math.ceil(distance(a, b) / 5);
+  for (let step = 1; step <= steps; step++) {
+    const t = step / steps;
+    if (blocked(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
+  }
+  return true;
+}
+
+function chase(dt) {
+  const { cat, player } = game;
+  if (game.grace > 0) {
+    game.grace -= dt;
+    return;
+  }
+  const points = [cat, ...corners.map(([x, y]) => ({ x, y })), player];
+  const costs = points.map(() => Infinity);
+  const next = [];
+  costs[5] = 0;
+  // Relax the tiny visibility graph backwards from Violet.
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < 5; i++) {
+      for (let j = 1; j < 6; j++) {
+        const cost = costs[j] + distance(points[i], points[j]);
+        if (cost < costs[i] && clearPath(points[i], points[j])) {
+          costs[i] = cost;
+          next[i] = points[j];
+        }
+      }
+    }
+  }
+  const target = next[0];
+  if (!target) return;
+  const range = distance(cat, target);
+  if (range < 0.1) return;
+  const travel = Math.min(range, 108 * dt);
+  move(cat, (target.x - cat.x) * travel / range, (target.y - cat.y) * travel / range, false);
+}
+
+function complete(won) {
   game.mode = won ? 'won' : 'caught';
-  held.clear();
+  message.textContent = won ? 'You won! All three toys made it across.' : 'The cat caught up! Give the playroom another try.';
   start.textContent = 'Play again';
-  hint.textContent = won ? 'You escaped the playroom!' : 'The cat caught up! Try jumping a little earlier.';
+  overlay.hidden = false;
+  start.focus();
 }
 
 function update(dt) {
   if (game.mode !== 'play') return;
-  const flying = game.hasFeather && held.size > 0;
-  game.velocity = flying ? 245 : game.velocity - 920 * dt;
-  game.lift = Math.max(0, Math.min(142, game.lift + game.velocity * dt));
-  game.x += (game.hit > 0 ? 115 : 245) * dt;
-  game.hit = Math.max(0, game.hit - dt);
+  const input = new Set([...Array.from(keys, control), ...pointers.values()]);
+  const { player, cat } = game;
+  const dx = Number(input.has('ArrowRight')) - Number(input.has('ArrowLeft'));
+  const dy = Number(input.has('ArrowDown')) - Number(input.has('ArrowUp'));
+  game.airborne = game.hasFeather && (input.has('Space') || blocked(player.x, player.y));
+  game.moving = Boolean(dx || dy);
+  const step = (game.airborne ? 225 : 195) * dt / (Math.hypot(dx, dy) || 1);
+  move(player, dx * step, dy * step, game.airborne);
 
-  if (!game.hasFeather && game.x >= feather) {
-    game.hasFeather = true;
-    power.textContent = 'Feather found!';
-    hint.textContent = 'Hold Space or Jump / Fly to fly over the block towers.';
-  }
-
-  const toy = toys.find(item => Math.abs(game.x - item.x) < item.w / 2 + 10 && game.lift < item.h);
-  if (toy && game.hit === 0) {
-    game.hit = 0.85;
-    game.gap -= 31;
-  }
-  if (game.gap < 24) finish(false);
-  else if (game.x >= exit) finish(true);
-}
-
-function block(x, y, width, height, color) {
-  ctx.fillStyle = color;
-  ctx.fillRect(x, y, width, height);
-}
-
-function room(camera) {
-  block(0, 0, 900, 420, '#efdcf8');
-  for (let x = -(camera * 0.3) % 142; x < 900; x += 142) {
-    block(x, 0, 34, 313, '#e8cbed');
-    block(x + 20, 77, 76, 56, '#b88ad1');
-    block(x + 25, 82, 66, 46, '#ffedc6');
-    block(x + 52, 94, 15, 18, '#f29f97');
-  }
-  block(0, 306, 900, 29, '#ba96cd');
-  block(0, 335, 900, 85, '#e5af8f');
-  for (let x = -camera % 95; x < 900; x += 95) {
-    block(x, 335, 2, 85, '#ce957d');
-  }
-  block(exit - camera - 29, 230, 72, 105, '#734b98');
-  block(exit - camera - 21, 239, 56, 96, '#a77dca');
-  block(exit - camera + 22, 283, 7, 7, '#ffe38d');
-}
-
-function drawCharacter(image, x, lift, running, time) {
-  if (!image) return;
-  const frame = Math.floor(time / (running ? 60 : 135)) % 12;
-  ctx.drawImage(image, frame * 192, running ? 192 : 0, 192, 192, x - 58, floor - 103 - lift, 116, 116);
-}
-
-function draw(time) {
-  const camera = Math.max(0, game.x - 235);
-  const running = game.mode === 'play';
-  room(camera);
   for (const toy of toys) {
-    const left = toy.x - camera - toy.w / 2;
-    if (toy.art === '🧱') {
-      for (let row = 0; row < 3; row++) {
-        const height = toy.h / 3;
-        const width = toy.w / 3;
-        for (let column = 0; column < 3; column++) {
-          block(left + column * width, floor - (row + 1) * height, width - 2, height - 2,
-            ['#ec8a9d', '#8260b7', '#e6ab58'][(row + column) % 3]);
-        }
-      }
-    } else {
-      ctx.font = '45px system-ui';
-      ctx.fillText(toy.art, left, floor);
+    if (game.collected.has(toy) || distance(player, toy) >= 30) continue;
+    game.collected.add(toy);
+    count.textContent = 'Toys ' + game.collected.size + ' / 3';
+    if (game.collected.size === toys.length) hint.textContent = 'All toys found. Cross the checkered finish!';
+  }
+  if (!game.hasFeather && distance(player, feather) < 30) {
+    game.hasFeather = true;
+    fly.disabled = false;
+    fly.textContent = 'Hold to fly';
+    if (game.collected.size < toys.length) hint.textContent = 'Feather found! Hold Fly or Space to cross the blocks.';
+  }
+
+  chase(dt);
+  if (!game.airborne && distance(player, cat) < 25) complete(false);
+  else if (game.collected.size === toys.length && player.x >= finish.x
+    && player.x <= finish.x + finish.w && player.y >= finish.y && player.y <= finish.y + finish.h) complete(true);
+}
+
+function box(x, y, w, h, color, radius = 0) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fill();
+}
+
+function label(text, x, y, size, color) {
+  ctx.font = 'bold ' + size + 'px system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function room() {
+  box(0, 0, 720, 480, '#9471ad', 22);
+  box(13, 13, 694, 454, '#f6dfc4', 15);
+  for (let y = 26; y < 460; y += 29) box(17, y, 686, 1, '#e9c7b2');
+  box(193, 109, 334, 262, '#ae91d5', 32);
+  box(201, 117, 318, 246, '#cbb0e8', 27);
+  box(247, 150, 226, 186, '#7950a0', 14);
+  const colors = ['#e989a0', '#ffcd78', '#79c4b7', '#bb98ee'];
+  for (let row = 0; row < 3; row++) {
+    for (let column = 0; column < 4; column++) {
+      const x = 253 + column * 54;
+      const y = 153 + row * 58;
+      box(x, y, 52, 56, colors[(row + column) % colors.length], 7);
+      box(x + 8, y + 7, 36, 4, '#ffffff75', 2);
     }
   }
-  if (!game.hasFeather) {
-    const x = feather - camera;
-    const y = 265 + Math.sin(time / 180) * 5;
-    ctx.fillStyle = '#ffe8a1';
-    ctx.beginPath();
-    ctx.arc(x, y, 26, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.font = '34px system-ui';
-    ctx.fillText('🪶', x - 19, y + 12);
+  const unlocked = game.collected.size === toys.length;
+  const cell = 10;
+  for (let y = 0; y < 10; y++) {
+    for (let x = 0; x < 5; x++) {
+      box(finish.x + x * cell, finish.y + y * cell, cell, cell,
+        (x + y) % 2 ? '#fff7e4' : unlocked ? '#397b64' : '#715886');
+    }
   }
-  drawCharacter(sprites[0], game.x - game.gap - camera, 0, running, time);
-  drawCharacter(sprites[1], game.x - camera, game.lift, running, time);
+  label(unlocked ? 'FINISH!' : 'FINISH', 657, 322, 15, '#4a2c62');
+}
+
+function pickup(item, time, index) {
+  const bob = Math.sin(time / 250 + index) * 3;
+  box(item.x - 22, item.y - 22 + bob, 44, 44, '#fff7e4', 22);
+  label(item.icon, item.x, item.y + bob + 1, 28, '#4a2c62');
+}
+
+function character(image, actor, moving, lift, time) {
+  box(actor.x - 15, actor.y - 5, 30, 10, '#44265645', 5);
+  if (!image) return;
+  const frame = Math.floor(time / (moving ? 60 : 135)) % 12;
+  ctx.drawImage(image, frame * 192, moving ? 192 : 0, 192, 192, actor.x - 36, actor.y - 61 - lift, 72, 72);
 }
 
 function tick(time) {
-  update(Math.min(0.04, (time - lastTime) / 1000));
-  lastTime = time;
-  draw(time);
+  update(Math.min(0.035, (time - previous) / 1000));
+  previous = time;
+  room();
+  toys.forEach((toy, index) => {
+    if (!game.collected.has(toy)) pickup(toy, time, index);
+  });
+  if (!game.hasFeather) pickup(feather, time, 3);
+  character(sprites[0], game.cat, game.mode === 'play' && game.grace <= 0, 0, time);
+  character(sprites[1], game.player, game.mode === 'play' && game.moving, game.airborne ? 27 : 0, time);
   requestAnimationFrame(tick);
 }
 
@@ -166,5 +238,5 @@ Promise.all(['cat', 'person'].map(name => {
   start.disabled = false;
   requestAnimationFrame(tick);
 }).catch(() => {
-  hint.textContent = 'The character sprites could not load. Keep the sprites folder next to index.html and reload.';
+  message.textContent = 'The character sprites could not load. Reload the page to try again.';
 });
