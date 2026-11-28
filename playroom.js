@@ -6,6 +6,8 @@ const message = document.querySelector('#message');
 const count = document.querySelector('#count');
 const fly = document.querySelector('#fly');
 const hint = document.querySelector('#hint');
+const fullscreen = document.querySelector('#fullscreen');
+const screen = document.querySelector('main');
 
 const pile = { x: 252, y: 153, w: 216, h: 174 };
 const margin = 16;
@@ -41,7 +43,26 @@ function reset(mode) {
 }
 
 reset('ready');
+fullscreen.hidden = !document.fullscreenEnabled;
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await screen.requestFullscreen();
+  } catch {
+    // Embedded browsers may reject fullscreen and can still use the viewport layout.
+  }
+}
+
+fullscreen.addEventListener('click', toggleFullscreen);
+document.addEventListener('fullscreenchange', () => {
+  const active = document.fullscreenElement === screen;
+  fullscreen.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+  fullscreen.setAttribute('aria-pressed', String(active));
+});
+
 start.addEventListener('click', () => {
+  if (game.mode === 'ready' && !fullscreen.hidden && !document.fullscreenElement) toggleFullscreen();
   reset('play');
   overlay.hidden = true;
   start.blur();
