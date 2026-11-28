@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Violet · The Playroom</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:#261a3f;color:#ffecd4;font:1rem system-ui,sans-serif}main{width:min(100% - 2rem,64rem);padding:1.25rem 0}header,footer{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}h1{font:700 clamp(1.8rem,5vw,3rem) Georgia,serif;margin:.25rem 0 .75rem}canvas{display:block;width:100%;height:auto;border:3px solid #b890e4;border-radius:1rem;background:#efdafa}footer{margin-top:1rem}button{border:0;border-radius:.65rem;background:#f9c578;color:#2d1c3f;font:700 1rem system-ui;padding:.75rem 1.1rem;cursor:pointer;touch-action:manipulation}button:focus-visible{outline:3px solid white;outline-offset:3px}#start{background:#d9b4fc}#hint{margin:.75rem 0 0}
+</style>
+<main>
+<header><h1>The Playroom</h1><span id="power">Find the feather</span></header>
+<canvas width="900" height="420" aria-label="Violet runs through the playroom with a cat behind her"></canvas>
+<footer><button id="start" disabled>Start chase</button><button id="action">Jump / Fly</button></footer>
+<p id="hint" aria-live="polite">Jump over the toys. Once you find the feather, hold Space or Jump / Fly to fly.</p>
+</main>
+<script src="playroom.js"></script>
+</html>
